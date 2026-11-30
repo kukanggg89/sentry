@@ -16,7 +16,7 @@ from sentry.workflow_engine.models import (
     WorkflowDataConditionGroup,
     WorkflowFireHistory,
 )
-from sentry.workflow_engine.types import WorkflowEventData
+from sentry.workflow_engine.types import WorkflowEventData, WorkflowId
 from sentry.workflow_engine.utils import scopedstats
 
 logger = logging.getLogger(__name__)
@@ -31,16 +31,14 @@ def create_workflow_fire_histories(
     is_delayed: bool = False,
     start_timestamp: datetime | None = None,
     *,
-    eligible_workflow_ids: Collection[int],
+    eligible_workflow_ids: Collection[WorkflowId],
 ) -> list[WorkflowFireHistory]:
     """
-    Record that the workflows associated with these actions were fired for this
-    event.
+    Record one history row per eligible workflow associated with these actions.
 
     If we're reporting a fire due to delayed processing, is_delayed should be True.
     """
     organization = event_data.get_organization()
-    # Create WorkflowFireHistory objects for workflows we fire actions for
     workflow_ids = set(
         WorkflowDataConditionGroup.objects.filter(
             condition_group__dataconditiongroupaction__action__in=actions_to_fire,

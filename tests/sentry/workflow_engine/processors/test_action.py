@@ -101,9 +101,12 @@ class TestFilterRecentlyFiredWorkflowActions(BaseWorkflowTest):
         )  # shared action
         self.create_workflow_data_condition_group(workflow, action_group)
 
-        triggered_actions, action_to_workflow_id, _ = filter_recently_fired_workflow_actions(
-            set(DataConditionGroup.objects.all()), self.event_data
+        triggered_actions, action_to_workflow_id, eligible_workflow_ids = (
+            filter_recently_fired_workflow_actions(
+                set(DataConditionGroup.objects.all()), self.event_data
+            )
         )
+        assert eligible_workflow_ids == {self.workflow.id, workflow.id}
         # dedupes action if both workflows will fire it
         assert set(triggered_actions) == {self.action}
         # Dedupes action so we have a single workflow_id to fire with

@@ -289,10 +289,9 @@ def filter_recently_fired_workflow_actions(
     filtered_action_groups: set[DataConditionGroup], event_data: WorkflowEventData
 ) -> tuple[BaseQuerySet[Action], dict[ActionId, WorkflowId], set[WorkflowId]]:
     """
-    Returns actions associated with the provided DataConditionGroups, excluding
-    those that have been recently fired, along with a mapping of action_id to
-    the workflow_id each action is firing for. Also updates associated
-    WorkflowActionGroupStatus objects.
+    Apply repeat-frequency filtering and update WorkflowActionGroupStatus.
+    Return the eligible actions, one workflow ID per action for dispatch,
+    and all eligible workflow IDs for fire history.
     """
 
     data_condition_group_actions = DataConditionGroupAction.objects.filter(

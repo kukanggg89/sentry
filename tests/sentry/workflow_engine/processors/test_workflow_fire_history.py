@@ -27,22 +27,21 @@ class TestWorkflowFireHistory(BaseWorkflowTest):
         )
         self.event_data = WorkflowEventData(event=self.group_event, group=self.group)
 
-    def test_create_workflow_fire_histories(self) -> None:
+    def test_records_only_eligible_workflows_for_shared_action(self) -> None:
+        other_workflow = self.create_workflow(organization=self.organization)
+        self.create_workflow_action(other_workflow, action=self.action)
+
         create_workflow_fire_histories(
             Action.objects.filter(id=self.action.id),
             self.event_data,
             is_delayed=False,
             eligible_workflow_ids={self.workflow.id},
         )
-        assert (
-            WorkflowFireHistory.objects.filter(
-                detector=None,
-                workflow=self.workflow,
-                group=self.group,
-                event_id=self.group_event.event_id,
-            ).count()
-            == 1
-        )
+        history = WorkflowFireHistory.objects.get()
+        assert history.workflow_id == self.workflow.id
+        assert history.group_id == self.group.id
+        assert history.event_id == self.group_event.event_id
+        assert history.detector_id is None
 
     def test_activity_source_identity(self) -> None:
         activity = Activity(
