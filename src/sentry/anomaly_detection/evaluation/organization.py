@@ -37,6 +37,7 @@ from sentry.anomaly_detection.evaluation.deviations import DeviationTracker, Dev
 from sentry.anomaly_detection.evaluation.novelty import Novelty, NoveltyState, size_of
 from sentry.anomaly_detection.evaluation.rate_shifts import RateShiftState, RateShiftTracker
 from sentry.anomaly_detection.evaluation.series import Series, build
+from sentry.anomaly_detection.inputs.measurements import SeriesQuery, series_query
 from sentry.anomaly_detection.inputs.shapes import SeriesShape
 
 _MINUTE = timedelta(minutes=1)
@@ -51,8 +52,8 @@ _VOUCH_SIGNALS = frozenset({Signal.ERROR_RATE, Signal.FAILED_RATE, Signal.ERRORS
 
 
 class AnomalyEvidence(TypedDict):
-    """Occurrence evidence. Only project-scoped facts about the root change, never
-    dimensions, other services or free-form issue evidence."""
+    """Occurrence evidence. Only project-scoped facts about the root change: its own series,
+    never other services, other projects or free-form issue evidence."""
 
     signal: str  # The root's Signal, or "other" for signals without a public description.
     change_type: ChangeType
@@ -60,6 +61,10 @@ class AnomalyEvidence(TypedDict):
     actual: NotRequired[float]
     expected: NotRequired[float]
     confidence: NotRequired[float]
+    # The root series, so an investigation can query exactly what moved. Omitted for "other".
+    metric: NotRequired[str]
+    dimension_value: NotRequired[str]  # The endpoint, database, domain, release or issue.
+    series: NotRequired[SeriesQuery]
 
 
 @dataclass(frozen=True)
@@ -635,8 +640,8 @@ def _harm_for(episode: Episode, minute: datetime, harms: Sequence[Episode]) -> b
 def _first_decision(action: AnomalyAction) -> AnomalyDecision:
     root = action.root
     assert root is not None  # Correlator.step attaches the final root to every action.
-    # Correlation includes trace edges, dimensions, other services and free-form issue
-    # evidence. None of those is safe to persist on a project-scoped occurrence.
+    # Correlation includes trace edges, other services and free-form issue evidence. None of
+    # those is safe to persist on a project-scoped occurrence; the root's own series is.
     signal = str(root.key.signal) if root.key.signal in _PUBLIC_TITLES else "other"
     title = _PUBLIC_TITLES.get(root.key.signal, "Unexpected change detected")
     if root.key.metric == Metric.FAILURE_RATE:
@@ -650,6 +655,11 @@ def _first_decision(action: AnomalyAction) -> AnomalyDecision:
         evidence["expected"] = root.expected
     if isfinite(root.confidence):
         evidence["confidence"] = root.confidence
+    if signal != "other":
+        evidence["metric"] = str(root.key.metric)
+        if root.key.dim_value:
+            evidence["dimension_value"] = root.key.dim_value
+        evidence["series"] = series_query(root.key)
     return AnomalyDecision(
         group_key=action.anomaly.id,
         project_id=root.key.project_id,

@@ -15,11 +15,12 @@ aggregate to `AGGREGATES`, and a dataset with a collector in `_collect_project`.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 import msgspec
 from sentry_protos.snuba.v1.endpoint_time_series_pb2 import TimeSeries
@@ -40,7 +41,7 @@ from snuba_sdk import (
     Query,
 )
 
-from sentry.anomaly_detection.contracts import Metric, SeriesRow, SeriesSlice, Signal
+from sentry.anomaly_detection.contracts import Metric, SeriesKey, SeriesRow, SeriesSlice, Signal
 from sentry.anomaly_detection.inputs.query import (
     ScopedSpans,
     error_env,
@@ -454,6 +455,56 @@ SPAN_SLICES = (
         (*SPAN_LATENCY, Metric.FAILURE_RATE),
     ),
 )
+
+
+class SeriesQuery(TypedDict):
+    """An events or events-stats query that measures one series the way collection does."""
+
+    dataset: Literal["errors", "spans"]
+    aggregate: str
+    query: str
+    # Derived rates divide this query by another one.
+    per: NotRequired[SeriesQuery]
+
+
+# Search values that need no quotes; anything else is quoted and escaped.
+_BARE_VALUE = re.compile(r"[\w.@/-]+")
+_SPAN_SIGNALS = {signal.name: signal for signal in (REQUESTS, FAILED_REQUESTS, *SPAN_SLICES)}
+_ERROR_SLICES = {Signal.ERRORS_BY_RELEASE: "release", Signal.NEW_ISSUE: "issue.id"}
+_RATES = {Signal.ERROR_RATE: Signal.ERRORS, Signal.FAILED_RATE: Signal.FAILED_REQUESTS}
+
+
+def series_query(key: SeriesKey) -> SeriesQuery:
+    """The query behind a series, sliced to its dimension value when it has one."""
+    if key.signal in _RATES:
+        numerator = series_query(key._replace(signal=_RATES[key.signal], metric=Metric.COUNT))
+        requests = series_query(key._replace(signal=Signal.REQUESTS, metric=Metric.COUNT))
+        return SeriesQuery(
+            dataset=numerator["dataset"],
+            aggregate=numerator["aggregate"],
+            query=numerator["query"],
+            per=requests,
+        )
+    if key.signal in _SPAN_SIGNALS:
+        span = _SPAN_SIGNALS[key.signal]
+        return SeriesQuery(
+            dataset="spans",
+            aggregate=AGGREGATES[key.metric],
+            query=_with_slice(span.query, span.dimension, key.dim_value),
+        )
+    return SeriesQuery(
+        dataset="errors",
+        aggregate=AGGREGATES.get(key.metric, "count()"),
+        query=_with_slice("", _ERROR_SLICES.get(key.signal, ""), key.dim_value),
+    )
+
+
+def _with_slice(query: str, dimension: str, value: str) -> str:
+    if not dimension or not value:
+        return query
+    if not _BARE_VALUE.fullmatch(value):
+        value = '"{}"'.format(value.replace("\\", "\\\\").replace('"', '\\"'))
+    return f"{query} {dimension}:{value}".strip()
 
 
 @dataclass(frozen=True)
